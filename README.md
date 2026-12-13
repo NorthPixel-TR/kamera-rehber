@@ -62,5 +62,6 @@ Kota dolunca uygulama ve ortak API sıradaki Flash modeline (3.7 → 3.6 → 3.5
 Otomatik tarama kotayı hızlı bitirdiği için varsayılan olarak kapalıdır.
 
 ## Sürümler
+- **0.3** — Takılan modelde 12 sn sonra sıradakine geçme, hızlı Lite modeller yedekte öne alındı, "Bakıyorum"da sonsuza kadar kalma düzeltildi
 - **0.2** — Android APK, sesli soru WAV kaydı, model kotası dolunca otomatik model değiştirme, otomatik tarama varsayılan kapalı
 - **0.1** — Sürüm etiketi, önbellek düzeltmesi, kamera izni yardım ekranı

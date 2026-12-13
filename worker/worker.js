@@ -12,8 +12,8 @@ const MAX_BODY = 4 * 1024 * 1024;                   // 4 MB
 const PER_MIN = 8;                                  // kişi başı dakikada en çok istek
 
 // Ücretsiz katmanda her modelin günlük kotası ayrı (ör. 20 istek). Kota dolunca sıradakine geç.
-const CHAIN = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-flash-latest',
-  'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
+const CHAIN = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest',
+  'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-flash-latest'];
 const exhausted = new Map(); // model -> bu zamana kadar atla (ms)
 
 const hits = new Map(); // ip -> [zamanlar]  (her Worker kopyası için yaklaşık sınır)
@@ -85,9 +85,9 @@ export default {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
             body: JSON.stringify(clean),
-            signal: AbortSignal.timeout(30000)
+            signal: AbortSignal.timeout(12000)   // takılan modeli bekleme
           });
-        } catch (e) { last = fail('timeout: ' + m, 504, origin); continue; }
+        } catch (e) { exhausted.set(m, now + 10 * 60e3); last = fail('timeout: ' + m, 504, origin); continue; }
         // arama aracının kotası dolduysa modeli suçlama, uygulama aramasız tekrar dener
         if (r.status === 429 && clean.tools) return new Response(r.body, { status: 429, headers: { 'Content-Type': 'application/json', ...cors(origin) } });
         if (r.status === 429 || r.status === 404 || r.status >= 500) {

@@ -2,7 +2,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const API = 'https://generativelanguage.googleapis.com/v1beta';
-const VERSION = '0.2';
+const VERSION = '0.3';
 const IS_APP = /KameraRehberApp/.test(navigator.userAgent) || !!window.AndroidApp;  // Android uygulaması içinde mi
 const PROXY = 'https://kamera-rehber-api.kadraj-kopru.workers.dev'; // ortak anahtar burada gizli
 const DEFAULT_MODEL = 'gemini-3.8-flash';
@@ -215,8 +215,8 @@ function extractText(j) {
   return parts.map(p => p.text || '').join('').trim();
 }
 // Ücretsiz katmanda her modelin günlük kotası ayrı. Kota dolunca sıradaki modele geç.
-const CHAIN = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-flash-latest',
-  'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
+const CHAIN = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest',
+  'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-flash-latest'];
 const skipUntil = {};
 async function callGemini(parts) {
   const model = S.model.replace(/^models\//, '');
@@ -230,11 +230,14 @@ async function callGemini(parts) {
     const order = [model, ...CHAIN.filter(m => m !== model)].filter(m => (skipUntil[m] || 0) < now).slice(0, 5);
     for (const m of order) {
       used = m;
-      r = await fetch(`${API}/models/${encodeURIComponent(m)}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.key },
-        body: JSON.stringify(body)
-      });
+      try {
+        r = await fetch(`${API}/models/${encodeURIComponent(m)}:generateContent`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.key },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(12000)     // takılan modeli bekleme, sıradakine geç
+        });
+      } catch (e) { skipUntil[m] = now + 10 * 60e3; r = null; continue; }
       j = await r.json().catch(() => ({}));
       if (r.status === 429 && !useSearch) { skipUntil[m] = now + (/per ?day|PerDay/i.test(JSON.stringify(j)) ? 3 * 3600e3 : 60e3); continue; }
       if (r.status === 404) { skipUntil[m] = now + 24 * 3600e3; continue; }
@@ -245,11 +248,13 @@ async function callGemini(parts) {
     r = await fetch(`${PROXY}/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, body })
-    });
+      body: JSON.stringify({ model, body }),
+      signal: AbortSignal.timeout(75000)
+    }).catch(e => { const err = new Error(e.name === 'TimeoutError' ? 'timeout' : e.message); err.status = 504; throw err; });
     j = await r.json().catch(() => ({}));
     used = r.headers.get('X-Model') || model;
   }
+  if (!r) { const err = new Error('timeout'); err.status = 504; throw err; }
   if (!r.ok) {
     const msg = j?.error?.message || r.statusText;
     // arama aracı desteklenmiyorsa ya da kotası yoksa aramasız tekrar dene
@@ -278,6 +283,7 @@ async function analyze({ question = '', audio = null, manual = false } = {}) {
     if (S.speak) speak(text);
   } catch (e) {
     if (e.status === 429) { st.pauseUntil = Date.now() + 30000; setStatus(t('rateLimit'), 'err'); }
+    else if (e.status === 504) setStatus(`${t('error')}: ${t('slow')}`, 'err');
     else if (e.status === 404) setStatus(`${t('error')}: model "${S.model}" ? → ${t('settings')}`, 'err');
     else setStatus(`${t('error')}: ${e.message}`, 'err');
   } finally {
