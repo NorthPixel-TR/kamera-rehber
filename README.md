@@ -14,13 +14,23 @@ Telefonun kamerasını bir yere tut, yapay zekâ (Google Gemini) orası hakkınd
 - **Google araması ile doğrulama** (isteğe bağlı)
 - Ana ekrana eklenebilir (PWA).
 
-## Kurulum
-1. **Ücretsiz Gemini API anahtarı al:** https://aistudio.google.com/apikey → *Create API key*
-2. Uygulamayı aç → **Başla** → kamera, konum ve mikrofon izinlerine **İzin ver**
-3. Açılan **Ayarlar** penceresine anahtarı yapıştır → **Kaydet**
-4. Varsayılan model `gemini-3.8-flash`. Çalışmazsa Ayarlar'da **Modelleri getir**'e basıp listeden bir Flash modeli seç.
+## Kullanım
+1. Uygulamayı aç → **Başla** → kamera, konum ve mikrofon izinlerine **İzin ver**
+2. Kamerayı bir yere tut. Hepsi bu! Kullanıcıların anahtar girmesine gerek yok, **ortak API** kullanılır.
+3. Varsayılan model `gemini-3.8-flash`. Çalışmazsa Ayarlar'da **Modelleri getir**'e basıp listeden bir Flash modeli seç.
 
-Anahtar sadece kendi telefonunda (tarayıcının localStorage'ında) saklanır, depoda yoktur.
+İsteyen Ayarlar'a **kendi** Gemini anahtarını girebilir. O zaman istekler doğrudan Google'a gider ve anahtar sadece o telefonda saklanır.
+
+## Ortak API (Cloudflare Worker)
+`worker/worker.js` → `https://kamera-rehber-api.kadraj-kopru.workers.dev`
+
+- Gemini anahtarı Worker'da **`GEMINI_KEY`** adlı gizli değişkende (secret) durur. Depoda ve uygulamada yoktur.
+- Sadece `northpixel-tr.github.io` adresinden gelen istekleri kabul eder.
+- Sadece **Flash** modellerine izin verir.
+- Kişi başı dakikada en fazla ~8 istek.
+- Herkes aynı ücretsiz Gemini kotasını paylaşır. Kota dolarsa uygulama "limit doldu" der.
+
+**Anahtarı eklemek/değiştirmek:** Cloudflare → Workers & Pages → `kamera-rehber-api` → Settings → Variables and Secrets → Add → Type: *Secret*, Name: `GEMINI_KEY`, Value: anahtar → Deploy.
 
 ## GitHub Pages'i açma
 Settings → Pages → *Source: Deploy from a branch* → Branch: `main`, klasör: `/ (root)` → Save.

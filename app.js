@@ -2,6 +2,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const API = 'https://generativelanguage.googleapis.com/v1beta';
+const PROXY = 'https://kamera-rehber-api.kadraj-kopru.workers.dev'; // ortak anahtar burada gizli
 const DEFAULT_MODEL = 'gemini-3.8-flash';
 const MIN_GAP = 7000;          // ücretsiz limit için iki istek arası en az süre (ms)
 
@@ -184,15 +185,22 @@ function extractText(j) {
   return parts.map(p => p.text || '').join('').trim();
 }
 async function callGemini(parts) {
-  const url = `${API}/models/${encodeURIComponent(S.model.replace(/^models\//, ''))}:generateContent`;
+  const model = S.model.replace(/^models\//, '');
   const body = { contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.4, maxOutputTokens: 700 } };
   const useSearch = S.search && st.searchOk;
   if (useSearch) body.tools = [{ google_search: {} }];
-  const r = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.key },
-    body: JSON.stringify(body)
-  });
+  // Kendi anahtarın varsa doğrudan Google'a, yoksa ortak API üzerinden
+  const r = S.key
+    ? await fetch(`${API}/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.key },
+        body: JSON.stringify(body)
+      })
+    : await fetch(`${PROXY}/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, body })
+      });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     const msg = j?.error?.message || r.statusText;
@@ -206,7 +214,6 @@ async function callGemini(parts) {
 }
 async function analyze({ question = '', audio = null, manual = false } = {}) {
   if (st.busy) return;
-  if (!S.key) { setStatus(t('noKey'), 'err'); if (manual) openSettings(); return; }
   const img = grabFrame();
   if (!img) return;
   st.busy = true; st.lastCall = Date.now(); st.lastSig = signature();
@@ -302,7 +309,6 @@ function setListening(on) {
   if (on) setStatus(t('listening'));
 }
 function startListening() {
-  if (!S.key) { setStatus(t('noKey'), 'err'); openSettings(); return; }
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   if (SR) {
     const rec = new SR();
@@ -408,9 +414,10 @@ $('setForm').addEventListener('submit', e => {
 });
 $('loadModels').addEventListener('click', async () => {
   const key = $('keyIn').value.trim();
-  if (!key) { setStatus(t('noKey'), 'err'); return; }
   try {
-    const r = await fetch(`${API}/models?pageSize=200`, { headers: { 'x-goog-api-key': key } });
+    const r = key
+      ? await fetch(`${API}/models?pageSize=200`, { headers: { 'x-goog-api-key': key } })
+      : await fetch(`${PROXY}/models`);
     const j = await r.json();
     if (!r.ok) throw new Error(j?.error?.message || r.statusText);
     const names = (j.models || [])
@@ -432,7 +439,6 @@ $('startBtn').addEventListener('click', async () => {
   // sesli okumanın telefonda çalışması için kullanıcı dokunuşunda bir kez "uyandır"
   if ('speechSynthesis' in window) { speechSynthesis.speak(new SpeechSynthesisUtterance('')); speechSynthesis.getVoices(); }
   await startCamera();
-  if (!S.key) openSettings();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && 'speechSynthesis' in window) speechSynthesis.cancel(); });
 
