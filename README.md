@@ -2,7 +2,10 @@
 
 Telefonun kamerasını bir yere tut, yapay zekâ (Google Gemini) orası hakkında bilgi versin.
 
-**Uygulama:** https://northpixel-tr.github.io/kamera-rehber/ (GitHub Pages açıldıktan sonra çalışır)
+**Web:** https://northpixel-tr.github.io/kamera-rehber/
+
+**Android (APK):** https://github.com/NorthPixel-TR/kamera-rehber/releases/latest/download/kamera-rehber.apk
+İndir → aç → "Bilinmeyen kaynaklardan yüklemeye izin ver" → Yükle. İlk açılışta kamera, mikrofon ve konum iznini Android sorar.
 
 ## Özellikler
 - **Kamera:** Arka kamerayla gördüğün yeri, binayı, bitkiyi, ürünü ya da yazıyı tanır.
@@ -49,3 +52,15 @@ Birkaç dakika sonra uygulama yukarıdaki adreste açılır.
 | `app.js` | Kamera, konum, pusula, mikrofon, Gemini, otomatik tarama |
 | `i18n.js` | Dil metinleri (yeni dil eklemek için buraya bir blok ekle) |
 | `sw.js`, `manifest.json`, `icons/` | Ana ekrana ekleme (PWA) |
+| `android/` | Android uygulaması (web sayfasını açan, izinleri isteyen kabuk) |
+| `.github/workflows/android.yml` | APK'yı GitHub'da derleyip Releases'e koyar |
+| `worker/worker.js` | Ortak API (Cloudflare Worker) |
+
+## Ücretsiz kota
+Gemini ücretsiz katmanında **her modelin günlük ayrı bir kotası** var (ör. `gemini-3.8-flash` için günde 20 istek).
+Kota dolunca uygulama ve ortak API sıradaki Flash modeline (3.7 → 3.6 → 3.5 → …) kendiliğinden geçer.
+Otomatik tarama kotayı hızlı bitirdiği için varsayılan olarak kapalıdır.
+
+## Sürümler
+- **0.2** — Android APK, sesli soru WAV kaydı, model kotası dolunca otomatik model değiştirme, otomatik tarama varsayılan kapalı
+- **0.1** — Sürüm etiketi, önbellek düzeltmesi, kamera izni yardım ekranı

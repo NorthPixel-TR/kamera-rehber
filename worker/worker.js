@@ -11,6 +11,11 @@ const MODEL_OK = /^gemini-[\w.-]*flash[\w.-]*$/;   // sadece ucuz/ücretsiz Flas
 const MAX_BODY = 4 * 1024 * 1024;                   // 4 MB
 const PER_MIN = 8;                                  // kişi başı dakikada en çok istek
 
+// Ücretsiz katmanda her modelin günlük kotası ayrı (ör. 20 istek). Kota dolunca sıradakine geç.
+const CHAIN = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-flash-latest',
+  'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
+const exhausted = new Map(); // model -> bu zamana kadar atla (ms)
+
 const hits = new Map(); // ip -> [zamanlar]  (her Worker kopyası için yaklaşık sınır)
 
 function cors(origin) {
@@ -68,12 +73,36 @@ export default {
       if (!Array.isArray(body.contents)) return fail('bad body', 400, origin);
       const clean = { contents: body.contents, generationConfig: { ...(body.generationConfig || {}), maxOutputTokens: Math.min(+(body.generationConfig?.maxOutputTokens) || 700, 1000) } };
       if (Array.isArray(body.tools)) clean.tools = body.tools.filter(t => t && t.google_search).slice(0, 1);
-      const r = await fetch(`${GEMINI}/models/${encodeURIComponent(model)}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
-        body: JSON.stringify(clean)
-      });
-      return new Response(r.body, { status: r.status, headers: { 'Content-Type': 'application/json', ...cors(origin) } });
+      const order = [model, ...CHAIN.filter(m => m !== model)];
+      const now = Date.now();
+      let last = null, tried = 0;
+      for (const m of order) {
+        if ((exhausted.get(m) || 0) > now) continue;
+        if (++tried > 5) break;
+        let r;
+        try {
+          r = await fetch(`${GEMINI}/models/${encodeURIComponent(m)}:generateContent`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
+            body: JSON.stringify(clean),
+            signal: AbortSignal.timeout(30000)
+          });
+        } catch (e) { last = fail('timeout: ' + m, 504, origin); continue; }
+        // arama aracının kotası dolduysa modeli suçlama, uygulama aramasız tekrar dener
+        if (r.status === 429 && clean.tools) return new Response(r.body, { status: 429, headers: { 'Content-Type': 'application/json', ...cors(origin) } });
+        if (r.status === 429 || r.status === 404 || r.status >= 500) {
+          const txt = await r.text();
+          if (r.status === 429) {
+            // günlük kota ise uzun, dakikalık ise kısa süre atla
+            const daily = /per ?day|PerDay/i.test(txt);
+            exhausted.set(m, now + (daily ? 3 * 3600e3 : 60e3));
+          } else if (r.status === 404) exhausted.set(m, now + 24 * 3600e3);
+          last = new Response(txt, { status: r.status, headers: { 'Content-Type': 'application/json', ...cors(origin) } });
+          continue;
+        }
+        return new Response(r.body, { status: r.status, headers: { 'Content-Type': 'application/json', 'X-Model': m, 'Access-Control-Expose-Headers': 'X-Model', ...cors(origin) } });
+      }
+      return last || fail('All free models are busy, try later.', 429, origin);
     }
 
     return fail('not found', 404, origin);

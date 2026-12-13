@@ -2,7 +2,8 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const API = 'https://generativelanguage.googleapis.com/v1beta';
-const VERSION = '0.1';
+const VERSION = '0.2';
+const IS_APP = /KameraRehberApp/.test(navigator.userAgent) || !!window.AndroidApp;  // Android uygulaması içinde mi
 const PROXY = 'https://kamera-rehber-api.kadraj-kopru.workers.dev'; // ortak anahtar burada gizli
 const DEFAULT_MODEL = 'gemini-3.8-flash';
 const MIN_GAP = 7000;          // ücretsiz limit için iki istek arası en az süre (ms)
@@ -20,7 +21,7 @@ const S = {
   lang: store.get('lang', guessLang()),
   key: store.get('key', ''),
   model: store.get('model', DEFAULT_MODEL),
-  auto: store.get('auto', true),
+  auto: store.get('auto2', false),   // otomatik tarama kotayı hızlı bitirir, varsayılan kapalı
   speak: store.get('speak', true),
   search: store.get('search2', false)   // ücretsiz kotada Google araması yok, varsayılan kapalı
 };
@@ -68,7 +69,7 @@ function setStatus(msg, kind = '') {
 }
 
 // ---------- kamera ----------
-const IN_APP = /; wv\)|GitHub|FBAN|FBAV|Instagram|Line\/|Twitter|Telegram/i.test(navigator.userAgent);
+const IN_APP = !IS_APP && /; wv\)|GitHub|FBAN|FBAV|Instagram|Line\/|Twitter|Telegram/i.test(navigator.userAgent);
 let camState = '';   // '', 'ask', 'denied', 'inApp', 'noCam', 'insecure'
 async function startCamera() {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) { showCamHelp(IN_APP ? 'inApp' : 'insecure'); $('camDiag').textContent = `v${VERSION} · no getUserMedia`; return false; }
@@ -213,32 +214,51 @@ function extractText(j) {
   const parts = j?.candidates?.[0]?.content?.parts || [];
   return parts.map(p => p.text || '').join('').trim();
 }
+// Ücretsiz katmanda her modelin günlük kotası ayrı. Kota dolunca sıradaki modele geç.
+const CHAIN = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-flash-latest',
+  'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
+const skipUntil = {};
 async function callGemini(parts) {
   const model = S.model.replace(/^models\//, '');
   const body = { contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.4, maxOutputTokens: 700 } };
   const useSearch = S.search && st.searchOk;
   if (useSearch) body.tools = [{ google_search: {} }];
-  // Kendi anahtarın varsa doğrudan Google'a, yoksa ortak API üzerinden
-  const r = S.key
-    ? await fetch(`${API}/models/${encodeURIComponent(model)}:generateContent`, {
+  let r, j, used = model;
+  if (S.key) {
+    // Kendi anahtarınla doğrudan Google'a
+    const now = Date.now();
+    const order = [model, ...CHAIN.filter(m => m !== model)].filter(m => (skipUntil[m] || 0) < now).slice(0, 5);
+    for (const m of order) {
+      used = m;
+      r = await fetch(`${API}/models/${encodeURIComponent(m)}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.key },
         body: JSON.stringify(body)
-      })
-    : await fetch(`${PROXY}/generate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, body })
       });
-  const j = await r.json().catch(() => ({}));
+      j = await r.json().catch(() => ({}));
+      if (r.status === 429 && !useSearch) { skipUntil[m] = now + (/per ?day|PerDay/i.test(JSON.stringify(j)) ? 3 * 3600e3 : 60e3); continue; }
+      if (r.status === 404) { skipUntil[m] = now + 24 * 3600e3; continue; }
+      break;
+    }
+  } else {
+    // Ortak API (sıradaki modele geçmeyi sunucu yapar)
+    r = await fetch(`${PROXY}/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, body })
+    });
+    j = await r.json().catch(() => ({}));
+    used = r.headers.get('X-Model') || model;
+  }
   if (!r.ok) {
     const msg = j?.error?.message || r.statusText;
-    // arama aracı desteklenmiyorsa aramasız tekrar dene
+    // arama aracı desteklenmiyorsa ya da kotası yoksa aramasız tekrar dene
     if (useSearch && (r.status === 429 || (r.status === 400 && /tool|search|grounding/i.test(msg)))) { st.searchOk = false; return callGemini(parts); }
-    const err = new Error(msg); err.status = r.status; throw err;
+    const err = new Error(msg.split('\n')[0].slice(0, 160)); err.status = r.status; throw err;
   }
   const text = extractText(j);
   if (!text) throw new Error(j?.promptFeedback?.blockReason || j?.candidates?.[0]?.finishReason || 'empty');
+  st.usedModel = used;
   return text;
 }
 async function analyze({ question = '', audio = null, manual = false } = {}) {
@@ -253,7 +273,7 @@ async function analyze({ question = '', audio = null, manual = false } = {}) {
   if (audio) parts.push({ inline_data: { mime_type: audio.mime, data: audio.data } });
   try {
     const text = await callGemini(parts);
-    addResult(text, question, 'data:image/jpeg;base64,' + img);
+    addResult(text, question, 'data:image/jpeg;base64,' + img, st.usedModel);
     setStatus(t('ready'));
     if (S.speak) speak(text);
   } catch (e) {
@@ -286,8 +306,8 @@ function md(text) {
   return html + (inList ? '</ul>' : '');
 }
 const plain = s => s.replace(/^#+\s*/gm, '').replace(/^[-*•]\s+/gm, '').replace(/\*\*?/g, '');
-function addResult(text, question, thumb) {
-  st.history.unshift({ text, question, thumb, time: new Date() });
+function addResult(text, question, thumb, model) {
+  st.history.unshift({ text, question, thumb, model, time: new Date() });
   st.history = st.history.slice(0, 12);
   renderResults();
   $('results').scrollTop = 0;
@@ -300,7 +320,7 @@ function renderResults() {
         ${h.question ? `<p class="q"><b>${esc(t('you'))}:</b> ${esc(h.question)}</p>` : ''}
         ${md(h.text)}
         <div class="acts">
-          <time>${h.time.toLocaleTimeString(S.lang, { hour: '2-digit', minute: '2-digit' })}</time>
+          <time>${h.time.toLocaleTimeString(S.lang, { hour: '2-digit', minute: '2-digit' })}${h.model ? ' · ' + esc(h.model) : ''}</time>
           <button class="mini" data-act="speak" data-i="${i}">${esc(t('speak'))}</button>
           <button class="mini" data-act="copy" data-i="${i}">${esc(t('copy'))}</button>
         </div>
@@ -318,6 +338,11 @@ $('results').addEventListener('click', async e => {
 
 // ---------- sesli okuma ----------
 function speak(text, force = false) {
+  if (IS_APP && window.AndroidApp) {
+    window.AndroidApp.stop();
+    if (force || S.speak) window.AndroidApp.speak(plain(text), L().speech);
+    return;
+  }
   if (!('speechSynthesis' in window)) return;
   speechSynthesis.cancel();
   if (!force && !S.speak) return;
@@ -330,7 +355,7 @@ function speak(text, force = false) {
 }
 
 // ---------- mikrofon ----------
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const SR = IS_APP ? null : (window.SpeechRecognition || window.webkitSpeechRecognition);
 function setListening(on) {
   st.listening = on;
   $('micBtn').classList.toggle('on', on);
@@ -338,7 +363,7 @@ function setListening(on) {
   if (on) setStatus(t('listening'));
 }
 function startListening() {
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  if (IS_APP && window.AndroidApp) window.AndroidApp.stop(); else if ('speechSynthesis' in window) speechSynthesis.cancel();
   if (SR) {
     const rec = new SR();
     rec.lang = L().speech; rec.interimResults = true; rec.maxAlternatives = 1; rec.continuous = false;
@@ -358,26 +383,50 @@ function startListening() {
     st.rec = rec; setListening(true); rec.start();
   } else recordAudio();
 }
-// Konuşma tanıma yoksa sesi kaydedip doğrudan Gemini'ye gönder
+// Konuşma tanıma yoksa (ör. Android uygulaması) sesi WAV olarak kaydedip doğrudan Gemini'ye gönder
 async function recordAudio() {
-  if (!window.MediaRecorder) { setStatus(t('micUnsupported'), 'err'); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC || !navigator.mediaDevices?.getUserMedia) { setStatus(t('micUnsupported'), 'err'); return; }
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mime = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
-    const mr = new MediaRecorder(s, mime ? { mimeType: mime } : {});
+    const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    const ctx = new AC();
+    const src = ctx.createMediaStreamSource(s);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
     const chunks = [];
-    mr.ondataavailable = e => e.data.size && chunks.push(e.data);
-    mr.onstop = async () => {
-      s.getTracks().forEach(tr => tr.stop());
+    proc.onaudioprocess = e => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    src.connect(proc); proc.connect(ctx.destination);
+    let done = false;
+    const finish = () => {
+      if (done) return; done = true;
+      proc.disconnect(); src.disconnect(); s.getTracks().forEach(tr => tr.stop());
+      const rate = ctx.sampleRate; ctx.close();
       setListening(false); st.rec = null;
-      const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
-      const data = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result.split(',')[1]); fr.readAsDataURL(blob); });
-      analyze({ audio: { mime: (mr.mimeType || 'audio/webm').split(';')[0], data }, manual: true });
+      const data = toWav(chunks, rate, 16000);
+      if (chunks.length < 4) { setStatus(t('ready')); return; }
+      analyze({ audio: { mime: 'audio/wav', data }, manual: true });
     };
-    st.rec = { stop: () => mr.state !== 'inactive' && mr.stop() };
-    setListening(true); mr.start();
-    setTimeout(() => st.rec && st.rec.stop(), 12000);
-  } catch (e) { setStatus(`${t('error')}: ${e.name}`, 'err'); }
+    st.rec = { stop: finish };
+    setListening(true);
+    setTimeout(finish, 12000);
+  } catch (e) { setListening(false); setStatus(`${t('error')}: ${e.name}`, 'err'); }
+}
+function toWav(chunks, inRate, outRate) {
+  const len = chunks.reduce((n, c) => n + c.length, 0), all = new Float32Array(len);
+  let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  const ratio = inRate / outRate, n = Math.floor(len / ratio);
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (p, str) => { for (let i = 0; i < str.length; i++) v.setUint8(p + i, str.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, outRate, true); v.setUint32(28, outRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    const x = Math.max(-1, Math.min(1, all[Math.floor(i * ratio)]));
+    v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+  }
+  let bin = ''; const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
 }
 $('micBtn').addEventListener('click', () => { if (st.listening && st.rec) st.rec.stop(); else startListening(); });
 
@@ -417,7 +466,7 @@ function renderAuto() {
   $('autoBtn').setAttribute('aria-pressed', String(S.auto));
   document.body.classList.toggle('auto', S.auto);
 }
-$('autoBtn').addEventListener('click', () => { S.auto = !S.auto; store.set('auto', S.auto); renderAuto(); });
+$('autoBtn').addEventListener('click', () => { S.auto = !S.auto; store.set('auto2', S.auto); renderAuto(); });
 $('scanBtn').addEventListener('click', () => {
   if (Date.now() - st.lastCall < 1500) return;
   analyze({ manual: true });
@@ -434,7 +483,7 @@ $('setForm').addEventListener('submit', e => {
   if (e.submitter && e.submitter.value !== 'save') return;
   S.key = $('keyIn').value.trim(); store.set('key', S.key);
   S.model = ($('modelIn').value.trim() || DEFAULT_MODEL).replace(/^models\//, ''); store.set('model', S.model);
-  S.auto = $('autoIn').checked; store.set('auto', S.auto);
+  S.auto = $('autoIn').checked; store.set('auto2', S.auto);
   S.speak = $('speakIn').checked; store.set('speak', S.speak);
   S.search = $('searchIn').checked; store.set('search2', S.search);
   st.searchOk = true;
@@ -469,7 +518,12 @@ $('startBtn').addEventListener('click', async () => {
   if ('speechSynthesis' in window) { speechSynthesis.speak(new SpeechSynthesisUtterance('')); speechSynthesis.getVoices(); }
   await startCamera();
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden && 'speechSynthesis' in window) speechSynthesis.cancel(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  if (IS_APP && window.AndroidApp) window.AndroidApp.stop(); else if ('speechSynthesis' in window) speechSynthesis.cancel();
+});
+// Android uygulaması izin verilince bunu çağırır
+window.__appPermsChanged = () => { if (!st.stream && $('intro').hidden) startCamera(); };
 
 document.querySelectorAll('.verNo').forEach(e => { e.textContent = VERSION; });
 fillLangSelects();

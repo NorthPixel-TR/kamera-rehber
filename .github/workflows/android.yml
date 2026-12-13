@@ -1,0 +1,50 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: APK derle
+        run: gradle -p android assembleRelease --no-daemon --stacktrace
+
+      - name: APK adını düzelt
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk out/kamera-rehber.apk
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kamera-rehber-apk
+          path: out/kamera-rehber.apk
+
+      - name: Sürüm yayınla
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-v0.2
+          name: Kamera Rehber 0.2 (Android)
+          body: |
+            Android uygulaması. Tablet veya telefona indirip kur.
+            İlk açılışta kamera, mikrofon ve konum iznini sorar.
+          files: out/kamera-rehber.apk
+          make_latest: true

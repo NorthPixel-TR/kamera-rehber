@@ -1,0 +1,36 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'io.github.northpixeltr.kamerarehber'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.northpixeltr.kamerarehber'
+        minSdk 24
+        targetSdk 35
+        versionCode 2
+        versionName '0.2'
+    }
+
+    // Sabit imza: güncellemeler eski sürümün üstüne kurulabilsin diye.
+    // Bu anahtar sadece bu hobi uygulaması içindir (depoda açık durur).
+    signingConfigs {
+        shared {
+            storeFile file('kamera-rehber.keystore')
+            storePassword 'kamerarehber'
+            keyAlias 'kamera-rehber'
+            keyPassword 'kamerarehber'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.shared
+        }
+        debug { signingConfig signingConfigs.shared }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
