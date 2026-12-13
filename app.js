@@ -48,6 +48,7 @@ function applyLang() {
   $('micBtn').querySelector('span').textContent = st.listening ? t('stop') : t('ask');
   renderLoc();
   renderResults();
+  if (camState) showCamHelp(camState);
   if (!st.busy) setStatus(st.stream ? t('ready') : '');
   st.addrAt = null;            // adresi yeni dilde tekrar al
   if (st.pos) reverseGeocode();
@@ -66,7 +67,10 @@ function setStatus(msg, kind = '') {
 }
 
 // ---------- kamera ----------
+const IN_APP = /; wv\)|GitHub|FBAN|FBAV|Instagram|Line\/|Twitter|Telegram/i.test(navigator.userAgent);
+let camState = '';   // '', 'ask', 'denied', 'inApp', 'noCam', 'insecure'
 async function startCamera() {
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) { showCamHelp(IN_APP ? 'inApp' : 'insecure'); return false; }
   try {
     st.stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
@@ -74,13 +78,36 @@ async function startCamera() {
     });
     $('cam').srcObject = st.stream;
     await $('cam').play().catch(() => {});
+    hideCamHelp();
     setStatus(t('ready'));
     return true;
   } catch (e) {
+    let state = 'ask';
+    if (e.name === 'NotFoundError' || e.name === 'NotReadableError' || e.name === 'OverconstrainedError') state = 'noCam';
+    else if (e.name === 'NotAllowedError' || e.name === 'SecurityError') {
+      state = IN_APP ? 'inApp' : 'denied';
+      try { const p = await navigator.permissions.query({ name: 'camera' }); if (p.state === 'prompt') state = 'ask'; } catch {}
+    }
+    showCamHelp(state);
     setStatus(t('camErr') + ' (' + e.name + ')', 'err');
     return false;
   }
 }
+function showCamHelp(state) {
+  camState = state;
+  $('camMsg').textContent = t({ ask: 'camAsk', denied: 'camDenied', inApp: 'inApp', noCam: 'noCam', insecure: 'insecure' }[state]);
+  $('camSteps').innerHTML = state === 'denied' ? t('camSteps').split('|').map(x => `<li>${esc(x)}</li>`).join('') : '';
+  $('camRetry').hidden = state === 'insecure' || state === 'inApp';
+  $('camHelp').hidden = false;
+}
+function hideCamHelp() { camState = ''; $('camHelp').hidden = true; }
+$('camRetry').addEventListener('click', () => startCamera());
+$('camReload').addEventListener('click', () => location.reload());
+// Kullanıcı ayarlardan izni açıp geri gelirse kendiliğinden tekrar dene
+document.addEventListener('visibilitychange', () => { if (!document.hidden && camState && !st.stream) startCamera(); });
+try {
+  navigator.permissions?.query({ name: 'camera' }).then(p => { p.onchange = () => { if (p.state === 'granted' && !st.stream) startCamera(); }; }).catch(() => {});
+} catch {}
 function grabFrame(maxSide = 1024) {
   const v = $('cam');
   if (!v.videoWidth) return null;

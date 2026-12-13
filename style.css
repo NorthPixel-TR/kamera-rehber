@@ -99,3 +99,7 @@ dialog .check input{width:22px;height:22px;accent-color:var(--pink);flex:none}
 .hint a{color:var(--sky)}
 
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+#camHelp ol{text-align:start;margin:0 0 18px;padding-inline-start:22px;display:grid;gap:8px;font-size:16px}
+#camHelp .primary{width:100%;min-height:56px;margin-bottom:10px}
+#camHelp .ghost{width:100%}
