@@ -103,3 +103,6 @@ dialog .check input{width:22px;height:22px;accent-color:var(--pink);flex:none}
 #camHelp ol{text-align:start;margin:0 0 18px;padding-inline-start:22px;display:grid;gap:8px;font-size:16px}
 #camHelp .primary{width:100%;min-height:56px;margin-bottom:10px}
 #camHelp .ghost{width:100%}
+.ver{margin:12px 0 0;font-size:13px;color:#a9cbe8;text-align:center;overflow-wrap:anywhere}
+h2 .ver{font-size:14px;font-weight:400;margin:0}
+#brand .ver{margin:0;font-size:12px;font-weight:500;opacity:.8}

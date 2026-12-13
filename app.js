@@ -2,6 +2,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const API = 'https://generativelanguage.googleapis.com/v1beta';
+const VERSION = '0.1';
 const PROXY = 'https://kamera-rehber-api.kadraj-kopru.workers.dev'; // ortak anahtar burada gizli
 const DEFAULT_MODEL = 'gemini-3.8-flash';
 const MIN_GAP = 7000;          // ücretsiz limit için iki istek arası en az süre (ms)
@@ -70,7 +71,7 @@ function setStatus(msg, kind = '') {
 const IN_APP = /; wv\)|GitHub|FBAN|FBAV|Instagram|Line\/|Twitter|Telegram/i.test(navigator.userAgent);
 let camState = '';   // '', 'ask', 'denied', 'inApp', 'noCam', 'insecure'
 async function startCamera() {
-  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) { showCamHelp(IN_APP ? 'inApp' : 'insecure'); return false; }
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) { showCamHelp(IN_APP ? 'inApp' : 'insecure'); $('camDiag').textContent = `v${VERSION} · no getUserMedia`; return false; }
   try {
     st.stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
@@ -89,6 +90,7 @@ async function startCamera() {
       try { const p = await navigator.permissions.query({ name: 'camera' }); if (p.state === 'prompt') state = 'ask'; } catch {}
     }
     showCamHelp(state);
+    $('camDiag').textContent = `v${VERSION} · ${e.name}${e.message ? ': ' + e.message : ''}`;
     setStatus(t('camErr') + ' (' + e.name + ')', 'err');
     return false;
   }
@@ -469,8 +471,14 @@ $('startBtn').addEventListener('click', async () => {
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && 'speechSynthesis' in window) speechSynthesis.cancel(); });
 
+document.querySelectorAll('.verNo').forEach(e => { e.textContent = VERSION; });
 fillLangSelects();
 applyLang();
 renderAuto();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  // yeni sürüm gelince sayfayı bir kez yenile
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded && navigator.serviceWorker.controller) { reloaded = true; location.reload(); } });
+}
 }
