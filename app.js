@@ -21,7 +21,7 @@ const S = {
   model: store.get('model', DEFAULT_MODEL),
   auto: store.get('auto', true),
   speak: store.get('speak', true),
-  search: store.get('search', true)
+  search: store.get('search2', false)   // ücretsiz kotada Google araması yok, varsayılan kapalı
 };
 const L = () => LANGS[S.lang] || LANGS.tr;
 const t = k => L()[k] ?? LANGS.en[k] ?? k;
@@ -232,7 +232,7 @@ async function callGemini(parts) {
   if (!r.ok) {
     const msg = j?.error?.message || r.statusText;
     // arama aracı desteklenmiyorsa aramasız tekrar dene
-    if (useSearch && r.status === 400 && /tool|search|grounding/i.test(msg)) { st.searchOk = false; return callGemini(parts); }
+    if (useSearch && (r.status === 429 || (r.status === 400 && /tool|search|grounding/i.test(msg)))) { st.searchOk = false; return callGemini(parts); }
     const err = new Error(msg); err.status = r.status; throw err;
   }
   const text = extractText(j);
@@ -434,7 +434,7 @@ $('setForm').addEventListener('submit', e => {
   S.model = ($('modelIn').value.trim() || DEFAULT_MODEL).replace(/^models\//, ''); store.set('model', S.model);
   S.auto = $('autoIn').checked; store.set('auto', S.auto);
   S.speak = $('speakIn').checked; store.set('speak', S.speak);
-  S.search = $('searchIn').checked; store.set('search', S.search);
+  S.search = $('searchIn').checked; store.set('search2', S.search);
   st.searchOk = true;
   renderAuto();
   setStatus(t('saved'));
